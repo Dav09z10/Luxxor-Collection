@@ -59,6 +59,14 @@ npm run ios
 npm run web
 ```
 
+### Plataformas probadas para esta entrega
+
+- **Android:** dispositivos físicos Vivo Y39 5G y OPPO A5 Pro mediante Expo Go.
+- **Web:** navegador de escritorio en Windows (Chrome o Edge), con ancho superior a 900 px.
+- **iOS:** el proyecto incluye soporte y comandos de Expo, pero no se reporta como probado en esta entrega.
+
+La aplicación no requiere inicio de sesión ni credenciales de usuario. Para probar el checkout demostrativo se pueden usar datos ficticios; por ejemplo, tarjeta `4242 4242 4242 4242`, vencimiento futuro `12/28` y CVV `123`. No se procesa ningún pago real.
+
 En Windows PowerShell, el archivo de variables de ejemplo se puede copiar así si se desea configurar el envío de correos:
 
 ```powershell
@@ -196,5 +204,13 @@ La interfaz utiliza una paleta verde esmeralda, negro, marfil y dorado, con tarj
 - Persistencia local y transferencia manual del catálogo con imágenes portables.
 - Favoritos, carrito, checkout demostrativo, correo opcional y recibo.
 - Asistente de clasificación local y experiencia de sensores con simulación web.
+
+## ⚠️ Limitaciones conocidas
+
+- No hay backend ni sincronización automática en la nube; la transferencia entre dispositivos se hace mediante exportación e importación manual del JSON.
+- El pago es simulado y no realiza transacciones bancarias.
+- El acelerómetro físico se utiliza en dispositivos compatibles; en web, la inclinación se simula con el cursor.
+- La vista 3D es una rotación simulada de una imagen 2D y el recibo se genera como archivo de texto `.txt`, no como PDF.
+- El envío automático de correo depende de la configuración opcional de EmailJS; si no está disponible, se puede preparar el mensaje en una aplicación de correo.
 
 El repositorio contiene el código fuente, configuración y documentación de la entrega. No se incluyen dependencias instaladas, compilaciones generadas ni archivos `.env` locales.

@@ -110,9 +110,11 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
   const [solicitando, setSolicitando] = useState(false);
 
   /*
-   * `fase` selecciona cuál de las tres vistas se renderiza. `fotoUri` conserva la imagen
-   * temporal entre cámara, vista previa y formulario. Los refs permiten tomar la foto
-   * desde CameraView y mover el foco al siguiente campo sin buscarlo en el árbol.
+   * `fase` funciona como una máquina de estados: "camara" permite elegir o capturar,
+   * "previsualizacion" deja confirmar o descartar la imagen y "formulario" la asocia
+   * a los datos del producto. `fotoUri` conserva esa imagen entre las tres pantallas.
+   * `camaraRef` permite capturar desde CameraView; los otros refs ayudan a desplazar
+   * el formulario y enfocar el siguiente campo sin buscarlo en el árbol.
    */
   const [fase, setFase] = useState<Fase>("camara");
   const [fotoUri, setFotoUri] = useState<string | null>(null);
@@ -195,11 +197,22 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
     }
   }
 
+  /*
+   * Flujo complementario de selección de imagen para el Fragmento 1.
+   *
+   * Hay dos entradas: `tomarFoto` obtiene una imagen de CameraView y `elegirDeGaleria`
+   * solicita acceso a la biblioteca del dispositivo. Ambas rutas guardan la URI en
+   * `fotoUri` y cambian `fase` a "previsualizacion"; desde allí, la persona decide si
+   * continúa al formulario o descarta la imagen. La URI se conserva para incluirla
+   * en el producto que App guardará en el catálogo.
+   */
   /* ===================== CÁMARA ===================== */
   /**
    * Captura una imagen y avanza únicamente si CameraView devuelve una URI.
-   * La guarda evita usar una ref inexistente o iniciar dos capturas simultáneas;
-   * el catch comunica fallos de cámara y finally vuelve a habilitar el botón.
+   * Primero revisa que la referencia a la cámara exista y que no haya otra captura
+   * activa. Luego bloquea el botón, borra errores previos y solicita la foto con
+   * calidad 0.7. Si la cámara devuelve URI, la guarda y abre la vista previa; si
+   * falla, muestra un error. `finally` libera el botón en cualquiera de los casos.
    */
   async function tomarFoto() {
     if (!camaraRef.current || capturando) return;
@@ -222,8 +235,10 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
   /* ===================== GALERÍA ===================== */
   /**
    * Abre la galería como alternativa a la cámara.
-   * Si se deniega el permiso, se informa y se termina sin abrir el selector; si se
-   * cancela la selección, la etapa actual se conserva. Una URI válida lleva a vista previa.
+   * Primero solicita permiso para leer la biblioteca. Sin autorización termina con
+   * un mensaje; con autorización abre el selector limitado a imágenes, permite
+   * recortarlas y solicita calidad 0.7. Si la persona cancela no se cambia de etapa;
+   * si elige una imagen con URI, se guarda esa ruta y se muestra la vista previa.
    */
   async function elegirDeGaleria() {
     setError("");
@@ -686,8 +701,10 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
   }
 
   /*
-   * FASE PREVISUALIZACIÓN: se muestra solo si hay una foto pendiente de aceptación.
-   * Rechazarla elimina la URI y vuelve a cámara; aceptarla conserva la URI y abre el formulario.
+   * FASE PREVISUALIZACIÓN — continuación del fragmento 2.
+   * Esta condición evita mostrar una vista previa vacía: también exige que haya URI.
+   * Rechazar limpia la imagen y retorna a cámara; aceptar conserva la URI y abre
+   * el formulario para completar los datos del producto.
    */
   if (fase === "previsualizacion" && fotoUri) {
     return (
@@ -707,6 +724,7 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
           resizeMode="cover"
         />
 
+        {/* Las dos acciones toman rutas distintas: descartar restablece cámara; aceptar continúa al formulario. */}
         <View style={s.filaBotones}>
           <Pressable style={[s.boton, s.botonRechazar]} onPress={rechazarFoto}>
             <Text style={s.textoBoton}>✕ Rechazar</Text>
@@ -722,9 +740,10 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
   }
 
   /*
-   * FASE CÁMARA: es el estado de retorno cuando no hay formulario ni una foto
-   * pendiente de revisar. Los permisos determinan si se muestra carga, solicitud,
-   * instrucciones de ajustes o la vista CameraView con sus controles.
+   * FASE CÁMARA — pantalla de entrada del fragmento 2.
+   * Si no hay formulario ni imagen pendiente, la condición de permiso decide si
+   * mostrar carga, pedir acceso, abrir ajustes o montar la cámara con sus controles.
+   * El selector de galería queda disponible incluso si no se concede el permiso de cámara.
    */
   return (
     <ScrollView style={s.panel} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -738,7 +757,7 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
         "Productos con Imagen".
       </Text>
 
-      {/* Botón galería SIEMPRE visible */}
+      {/* Esta acción inicia la ruta alternativa de galería y no depende del permiso de cámara. */}
       <Pressable style={s.botonGaleria} onPress={elegirDeGaleria}>
         <Text style={s.textoBotonGaleria}>🖼️ Elegir desde galería</Text>
       </Pressable>
@@ -750,7 +769,7 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
        * 3. Con permiso y sin error: montar la cámara y permitir captura.
        * La galería permanece disponible en todos los estados.
        */}
-      {/* La cámara física solo se monta con permiso; onMountError conserva un mensaje visible. */}
+      {/* La cámara solo se monta con permiso; si el hardware no inicia, se informa en `error`. */}
       {!permiso ? (
         <Text style={s.textoInfo}>Comprobando permiso...</Text>
       ) : !permiso.granted ? (
@@ -794,6 +813,11 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
         <View>
           <Text style={s.textoInfo}>Permiso concedido</Text>
           <View>
+            {/*
+             * `ref` conecta el componente visual con `tomarFoto`; `facing` elige
+             * cámara frontal o trasera según `frontal`. Si CameraView no puede
+             * montarse, el error oculta este bloque y se presenta al usuario abajo.
+             */}
             <CameraView
               ref={camaraRef}
               style={s.camara}
@@ -812,6 +836,7 @@ export default function ExploracionCamara({ onCerrar, onGuardarProducto }: Props
               <Text style={s.marcoTexto}>ENCUADRA LA JOYA</Text>
             </View>
           </View>
+          {/* El botón evita capturas repetidas y refleja el estado asíncrono en su texto. */}
           <Pressable style={s.boton} disabled={capturando} onPress={tomarFoto}>
             <Text style={s.textoBoton}>
               {capturando ? "Capturando..." : "📸 Tomar foto del producto"}

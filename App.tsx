@@ -69,7 +69,12 @@ export type ProductoFavorito = Pick<Producto, 'id' | 'nombre' | 'precio' | 'cate
 /** Secciones principales que aparecen en la barra inferior de navegación. */
 type Pestana = 'Catalogo' | 'Favoritos' | 'Sensores' | 'Carrito';
 
-/** Copia del producto dentro del carrito, con opciones elegidas por el cliente. */
+/**
+ * Copia de compra que representa una unidad del carrito.
+ * `id` identifica esta línea concreta aunque el mismo producto se agregue varias
+ * veces; `productoId` permite reconocer el registro original del catálogo.
+ * Talla y mililitros son opcionales porque dependen de la categoría.
+ */
 type ItemCarrito = {
   id: string;
   productoId: string;
@@ -592,7 +597,11 @@ type Filtros = {
 };
 
 /* ===================== TARJETA ===================== */
-/** Acciones que el catálogo entrega a cada tarjeta para editar, comprar y abrir productos. */
+/**
+ * Contrato entre ProductosLista/App y una tarjeta individual.
+ * `onAgregarCarrito` es el callback que inicia el flujo de compra; el segundo
+ * argumento puede llevar la talla o presentación seleccionada por la persona.
+ */
 type TarjetaProps = {
   producto: Producto;
   esFavorito?: boolean;
@@ -611,11 +620,22 @@ type TarjetaProps = {
  * Presenta los datos principales y conecta las acciones del usuario con callbacks
  * de App. Las opciones de talla y mililitros se solicitan antes de añadir al carrito
  * cuando el producto tiene alternativas configuradas.
+ *
+ * Props relevantes: `producto` aporta datos de la ficha; `enCarrito` solo modifica
+ * el texto del botón; `onAgregarCarrito` comunica la acción al padre; los callbacks
+ * restantes abren detalle, cambian favorito o ejecutan edición/eliminación.
  */
 function Tarjeta({
   producto, esFavorito, enCarrito, feedbackFavorito,
   onToggleFavorito, onAbrirDetalle, onAgregarCarrito, onEditar, onEliminar,
 }: TarjetaProps) {
+  /*
+   * Estado local de la tarjeta:
+   * - `mostrarTallas` abre o cierra el selector de opciones antes de comprar.
+   * - `floatAnim`, `entrada` y `pop` controlan animaciones visuales, no los datos
+   *   del carrito.
+   * - `primeraVez` evita interpretar el montaje inicial como cambio de favorito.
+   */
   const [mostrarTallas, setMostrarTallas] = useState(false);
   const floatAnim = useRef(new Animated.Value(0)).current;
   const entrada = useRef(new Animated.Value(0)).current;
@@ -659,13 +679,18 @@ function Tarjeta({
    * Si no hay opciones registradas, se llama inmediatamente al callback del carrito.
    */
   function manejarAgregar() {
+    // Las categorías que requieren elección muestran el modal antes de crear la línea.
     if ((producto.categoria === 'Anillo' || producto.categoria === 'Cadena' || producto.categoria === 'Pulsera')
       && producto.tallas && producto.tallas.length > 0) {
-      setMostrarTallas(true); return;
+      setMostrarTallas(true);
+      return;
     }
+    // Los perfumes siguen la misma ruta de selección, pero sus opciones son mililitros.
     if (producto.categoria === 'Perfume' && producto.mililitros && producto.mililitros.length > 0) {
-      setMostrarTallas(true); return;
+      setMostrarTallas(true);
+      return;
     }
+    // Si la ficha no contiene opciones, la tarjeta entrega el producto directamente a App.
     onAgregarCarrito(producto);
   }
 
@@ -720,6 +745,7 @@ function Tarjeta({
       </View>
 
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+        {/* `manejarAgregar` decide entre abrir selector o agregar directamente; `enCarrito` solo cambia etiqueta/estilo. */}
         <Pressable style={[styles.botonCarrito, { flex: 1 }, enCarrito && styles.botonCarritoActivo]} onPress={manejarAgregar}>
           <Text style={styles.textoBotonCarrito}>{enCarrito ? '✓ Añadir otro' : 'Añadir'}</Text>
         </Pressable>
@@ -754,13 +780,24 @@ function Tarjeta({
         </View>
       )}
 
+      {/*
+       * El modal se monta como visible solo cuando `manejarAgregar` detectó opciones.
+       * `onRequestClose` permite cerrarlo con el botón atrás de Android; cancelar o
+       * elegir una opción también restablece `mostrarTallas` a false.
+       */}
       <Modal visible={mostrarTallas} transparent animationType="fade" onRequestClose={() => setMostrarTallas(false)}>
         <View style={styles.fondoModal}>
           <View style={styles.modalCaja}>
             <Text style={styles.modalTitulo}>
+              {/* El título y la fuente de opciones dependen de la categoría seleccionada. */}
               {producto.categoria === 'Perfume' ? 'Elige mililitros' : 'Elige talla'}
             </Text>
             <View style={styles.filaChips}>
+              {/*
+               * `map` crea un botón por cada talla o presentación disponible.
+               * Al pulsar una opción se forma el objeto correspondiente, se llama
+               * al callback de App y se cierra el selector para evitar doble elección.
+               */}
               {(producto.categoria === 'Perfume' ? producto.mililitros : producto.tallas)?.map((op) => (
                 <Pressable key={op} style={styles.chip} onPress={() => {
                   onAgregarCarrito(producto, producto.categoria === 'Perfume' ? { mililitros: op } : { talla: op });
@@ -820,6 +857,8 @@ function Vista3D({ imagenUri }: { imagenUri: string }) {
  * Vista ampliada abierta desde una tarjeta o la vitrina de sensores.
  * Muestra los datos y la foto disponibles, permite elegir talla/presentación y
  * entrega esas opciones al carrito; la selección no modifica el catálogo original.
+ * `onAgregarCarrito` es una prop de función: el detalle notifica la elección a App,
+ * que es quien mantiene el estado compartido y actualiza la insignia de navegación.
  */
 function DetalleProducto({
   producto, onCerrar, onAgregarCarrito, esFavorito, onToggleFavorito, onAsignarFoto,
@@ -831,6 +870,13 @@ function DetalleProducto({
   onToggleFavorito: (p: Producto) => void;
   onAsignarFoto?: (id: string) => void;
 }) {
+  /*
+   * Estado de las opciones del detalle:
+   * `tallaSel` y `mlSel` parten de la primera opción disponible y se actualizan
+   * cuando se toca otro chip. Son selecciones temporales de esta pantalla; solo
+   * se copian al carrito al pulsar su botón de compra.
+   * `mostrar3D` controla una vista visual independiente del carrito.
+   */
   const [tallaSel, setTallaSel] = useState<string | undefined>(producto.tallas?.[0]);
   const [mlSel, setMlSel] = useState<string | undefined>(producto.mililitros?.[0]);
   const [mostrar3D, setMostrar3D] = useState(false);
@@ -975,12 +1021,15 @@ function DetalleProducto({
       {producto.material && <Text style={styles.materialTexto}>Material: {producto.material}</Text>}
       <Text style={styles.detallePrecio}>{producto.precio}</Text>
 
-      {/* Solo se presentan tallas cuando el producto las trae y no es un perfume. */}
+      {/*
+       * Las tallas aparecen solo cuando la ficha tiene opciones y no es perfume.
+       * El map crea un Pressable por talla; `key` identifica cada elemento y
+       * `onPress` actualiza tallaSel para resaltar la opción y actualizar el maniquí.
+       */}
       {producto.tallas && producto.tallas.length > 0 && producto.categoria !== 'Perfume' && (
         <>
           <Text style={styles.etiquetaCampo}>Talla</Text>
           <View style={styles.filaChips}>
-            {/* Cada talla se convierte en un chip; el activo actual recibe su estilo y actualiza la selección. */}
             {producto.tallas.map((t) => (
               <Pressable key={t} style={[styles.chip, tallaSel === t && styles.chipActivo]} onPress={() => setTallaSel(t)}>
                 <Text style={[styles.textoChip, tallaSel === t && styles.textoChipActivo]}>{t}</Text>
@@ -991,7 +1040,11 @@ function DetalleProducto({
         </>
       )}
 
-      {/* La pirámide y las presentaciones son datos propios de perfumes con ficha aromática registrada. */}
+      {/*
+       * La rama solo se muestra si el producto es Perfume y tiene pirámide olfativa.
+       * Las notas se unen para presentar cada lista como texto; el map de mililitros
+       * genera opciones y su evento actualiza mlSel antes de enviar el pedido.
+       */}
       {producto.categoria === 'Perfume' && producto.piramide && (
         <>
           <Text style={styles.etiquetaCampo}>Pirámide olfativa</Text>
@@ -1011,7 +1064,6 @@ function DetalleProducto({
           </View>
           <Text style={styles.etiquetaCampo}>Mililitros</Text>
           <View style={styles.filaChips}>
-            {/* Las presentaciones disponibles se dibujan como opciones mutuamente seleccionables. */}
             {producto.mililitros?.map((ml) => (
               <Pressable key={ml} style={[styles.chip, mlSel === ml && styles.chipActivo]} onPress={() => setMlSel(ml)}>
                 <Text style={[styles.textoChip, mlSel === ml && styles.textoChipActivo]}>{ml}</Text>
@@ -1021,6 +1073,10 @@ function DetalleProducto({
         </>
       )}
 
+      {/*
+       * La ficha llama al callback al pulsar el botón. Envía el producto y las
+       * opciones actuales; App crea la línea, actualiza el indicador y muestra el aviso.
+       */}
       <Pressable style={[styles.botonComprar, { marginTop: 24 }]} onPress={() => onAgregarCarrito(producto, { talla: tallaSel, mililitros: mlSel })}>
         <Text style={styles.textoBotonComprar}>Añadir al carrito</Text>
       </Pressable>
@@ -1801,6 +1857,11 @@ export default function App() {
   const [pestana, setPestana] = useState<Pestana>('Catalogo');
   const [productos, setProductos] = useState<Producto[]>([]);
   const [favoritos, setFavoritos] = useState<ProductoFavorito[]>([]);
+  /*
+   * Carrito en memoria compartido por catálogo, detalle y pantalla de compra.
+   * Cada entrada tiene el tipo ItemCarrito: datos que se muestran en el resumen
+   * más las opciones elegidas. Al cerrar por completo la app, este estado se reinicia.
+   */
   const [carrito, setCarrito] = useState<ItemCarrito[]>([]);
   const [cargando, setCargando] = useState(true);
   const [filtros, setFiltros] = useState<Filtros>({ categoria: 'Todas', precioMin: '', precioMax: '', genero: 'Todos' });
@@ -1928,25 +1989,33 @@ export default function App() {
     }
   }
 
+
   /**
-   * Añade una línea nueva al carrito sin combinarla con otras unidades.
-   * Cada línea tiene un ID propio y copia la talla o presentación elegida, de modo
-   * que un mismo producto pueda comprarse con opciones distintas.
+   * Agrega una línea al carrito compartido por catálogo, detalle y checkout.
+   *
+   * `p` es la ficha seleccionada y `opciones` contiene talla o mililitros, si aplica.
+   * El callback funcional recibe `prev` (la lista vigente) y devuelve una lista nueva
+   * con una línea añadida; así no se muta el arreglo original ni se usa una copia vieja.
+   * Después `setToast` comunica la acción al usuario.
    */
   function agregarAlCarrito(p: Producto, opciones?: { talla?: string; mililitros?: string }) {
     setCarrito((prev) => [
       ...prev,
       {
+        // `id` identifica la línea de compra; `productoId` la relaciona con el catálogo.
         id: `${p.id}_${Date.now()}`,
         productoId: p.id,
+        // Se copia solo lo necesario para mostrar la compra aunque cambie la pantalla origen.
         nombre: p.nombre,
         precio: p.precio,
         categoria: p.categoria,
+        // Las propiedades opcionales se guardan vacías si esta categoría no usa esa opción.
         talla: opciones?.talla,
         mililitros: opciones?.mililitros,
         imagenUri: p.imagenUri,
       },
     ]);
+    // El efecto de App oculta el mensaje temporal después de unos segundos.
     setToast({ id: Date.now(), texto: `${p.nombre} añadido al carrito` });
   }
 
@@ -1955,13 +2024,17 @@ export default function App() {
    * Así, si el mismo producto se agregó más de una vez, solo se quita la unidad elegida.
    */
   function eliminarDelCarrito(idLinea: string) {
+    // `filter` conserva todas las demás líneas y retira solo la que coincide con este ID.
     setCarrito((prev) => prev.filter((i) => i.id !== idLinea));
   }
 
   /**
-   * Adapta el registro de la cámara al modelo central del catálogo.
-   * Primero hace persistente la imagen; después persiste el producto nuevo y solo
-   * tras el éxito cierra la cámara y regresa al catálogo.
+   * Continúa el Fragmento 1: registro del producto con fotografía desde App.
+   *
+   * El callback recibe el producto que ExploracionCamara validó y prepara. Primero
+   * copia la URI temporal a almacenamiento permanente; después guarda el producto
+   * en el catálogo local. Solo cuando ambas operaciones terminan correctamente,
+   * cambia a la pestaña Catálogo y cierra la pantalla de cámara.
    */
   async function registrarProductoConImagen(nuevo: ProductoConImagenBase) {
     const imagenUri = await guardarImagenPermanente(nuevo.imagenUri, nuevo.id);
@@ -2280,7 +2353,12 @@ export default function App() {
     });
   }, [productos, filtros, busqueda]);
 
-  // Totales y nodo de aviso derivados para compartirlos con las vistas.
+  // El aviso se convierte en un nodo reutilizable; el total se calcula desde las líneas actuales.
+  /*
+   * Total derivado: `reduce` recorre las líneas y suma sus precios ya convertidos
+   * a número por parsePrecio. No se guarda otro estado de total, así siempre refleja
+   * la lista actual, incluso después de agregar o quitar una línea.
+   */
   const totalCarrito = carrito.reduce((acc, i) => acc + parsePrecio(i.precio), 0);
   const toastNodo = toast ? <ToastLux key={toast.id} texto={toast.texto} /> : null;
 
@@ -2305,6 +2383,7 @@ export default function App() {
     // El detalle tiene prioridad sobre las pestañas y entrega acciones al estado global de App.
     return (
       <View style={styles.container}>
+        {/* El adaptador reenvía producto y opciones del detalle a la función dueña del carrito. */}
         <DetalleProducto
           producto={productoDetalle}
           onCerrar={() => setProductoDetalle(null)}
@@ -2394,7 +2473,12 @@ export default function App() {
   }
 
   if (mostrarCamara) {
-    // La cámara es una tarea temporal; al guardar con éxito su callback vuelve al catálogo.
+    /*
+     * FRAGMENTO 1 — Tarea principal: registrar un producto con fotografía.
+     * El botón Añadir del catálogo activa `mostrarCamara`; esta condición monta
+     * ExploracionCamara directamente, sin pasar por Sensores. El callback de guardado
+     * se encarga de persistir la imagen y la ficha antes de regresar al catálogo.
+     */
     return (
       <View style={styles.container}>
         <ExploracionCamara onCerrar={() => setMostrarCamara(false)} onGuardarProducto={registrarProductoConImagen} />
@@ -2503,6 +2587,7 @@ export default function App() {
       )}
 
       {/* Cada pestaña principal se monta de forma excluyente según selección y modo IA. */}
+      {/* En ambas listas se inyecta el mismo callback de App para centralizar el estado del carrito. */}
       {!mostrarIA && pestana === 'Catalogo' && (
         <ProductosLista
           datos={productosFiltrados}
@@ -2544,6 +2629,11 @@ export default function App() {
         />
       )}
 
+      {/*
+       * La condición abre la pantalla solo cuando está seleccionada esa pestaña.
+       * El callback `onComprar` activa el estado de checkout en App; la pantalla
+       * de carrito no navega por su cuenta ni crea el pedido.
+       */}
       {!mostrarIA && pestana === 'Carrito' && (
         <PantallaCarrito
           carrito={carrito}
@@ -2553,6 +2643,7 @@ export default function App() {
         />
       )}
 
+      {/* La insignia usa el número de líneas actuales, no la cantidad de productos distintos. */}
       <View style={styles.barraNav}>
         <BotonPestana activa={pestana === 'Catalogo'} icono="◆" texto="Catálogo" onPress={() => { setMostrarIA(false); setPestana('Catalogo'); }} />
         <BotonPestana activa={pestana === 'Favoritos'} icono="★" texto="Favoritos" insignia={favoritos.length} onPress={() => { setMostrarIA(false); setPestana('Favoritos'); }} />
@@ -2608,7 +2699,18 @@ function EncabezadoLux({ compacto = false }: { compacto?: boolean }) {
 }
 
 /* ===================== LISTA ===================== */
-/** Renderiza productos en una o varias columnas, separados por presencia de imagen. App la usa en Catálogo y Favoritos. */
+/**
+ * FRAGMENTO 2 — Adaptación responsiva de la lista según el ancho disponible.
+ *
+ * `useWindowDimensions` y la selección de `columnas` permiten ajustar la lista.
+ * El mismo componente sirve para Catálogo y Favoritos; no crea pantallas distintas
+ * para cada dispositivo. Al cambiar el ancho disponible, actualiza el número de
+ * columnas y conserva la lista y sus acciones.
+ *
+ * Props: `datos` es la lista ya filtrada por App; `favoritos` y `carrito` permiten
+ * calcular el estado de cada tarjeta. Los callbacks se reenvían a Tarjeta, mientras
+ * que `mensajeVacio` y `cabecera` personalizan el contenido de cada uso del componente.
+ */
 function ProductosLista({
   datos, favoritos, carrito, feedbackFavorito,
   onToggleFavorito, onAbrirDetalle, onAgregarCarrito, onEditar, onEliminar, mensajeVacio, cabecera,
@@ -2625,24 +2727,33 @@ function ProductosLista({
   mensajeVacio?: string;
   cabecera?: { superior?: ReactNode; fijo?: ReactNode; inferior?: ReactNode };
 }) {
+  /*
+   * `useWindowDimensions` devuelve el ancho actual de la ventana y provoca un nuevo
+   * render si cambia por rotación o redimensionamiento. `width` se usa para escoger
+   * el número de columnas; no se guarda en estado manual.
+   */
   const { width } = useWindowDimensions();
   /*
-   * La lista usa breakpoints simples para equilibrar densidad y legibilidad:
-   * una columna en teléfono, dos en ventana mediana y tres en escritorio ancho.
-   * Se conserva el mismo componente y solo cambia el acomodo de las celdas.
+   * Estos breakpoints son el punto concreto de adaptación:
+   * - menos de 600 px: una columna para priorizar lectura en teléfono;
+   * - desde 600 px: dos columnas para aprovechar una pantalla mediana;
+   * - desde 900 px: tres columnas para una ventana amplia.
+   * El componente y los productos no cambian; solo cambia su distribución.
    */
   let columnas = 1;
   if (width >= 900) columnas = 3;
   else if (width >= 600) columnas = 2;
 
   /*
-   * Se preparan dos grupos derivados sin alterar `datos`: productos con URI de foto
-   * y productos sin imagen. Así la interfaz puede titular ambas secciones y mostrar
-   * un mensaje vacío independiente cuando una de ellas no tiene registros.
+   * `filter` crea dos subconjuntos derivados de `datos` sin mutar la lista recibida.
+   * La condición convierte la URI a booleano para enviar cada producto a una sola sección.
    */
   const conImagen = datos.filter((p) => !!p.imagenUri);
   const sinImagen = datos.filter((p) => !p.imagenUri);
-  // La barra de búsqueda/categorías (cabecera.fijo) queda pegada arriba mientras se desplaza el resto.
+  /*
+   * El índice del encabezado fijo depende de si existe una cabecera superior.
+   * Si no hay `fijo`, se deja `undefined` para que ScrollView no aplique sticky header.
+   */
   const indiceFijo = cabecera?.fijo ? (cabecera.superior ? 1 : 0) : undefined;
 
   /**
@@ -2651,7 +2762,17 @@ function ProductosLista({
    * se consultan por ID para que cada tarjeta muestre su propio estado.
    */
   const renderItem = (item: Producto) => {
+    /*
+     * El encadenamiento opcional evita leer `id` cuando no hay feedback; el ternario
+     * vincula el mensaje únicamente con la tarjeta cuyo ID coincide.
+     */
     const feedback = feedbackFavorito?.id === item.id ? feedbackFavorito.tipo : null;
+    /*
+     * `find` comprueba si el producto está entre los favoritos y `some` si existe
+     * alguna línea suya en el carrito. `!!` convierte la búsqueda en booleano.
+     * Los resultados se convierten en props simples;
+     * Tarjeta reenvía las pulsaciones mediante callbacks a App.
+     */
     return (
       <Tarjeta
         producto={item}
@@ -2668,12 +2789,12 @@ function ProductosLista({
   };
 
   /**
-   * Renderiza una sección de la lista, su contador y el estado vacío opcional.
-   * Si no hay productos ni mensaje, omite por completo la sección; con mensaje,
-   * muestra el encabezado y explica por qué no hay tarjetas.
+   * `titulo` nombra la sección, `items` contiene sus productos y `vacio` es el
+   * mensaje opcional que explica por qué no hay tarjetas. La función devuelve
+   * un bloque reutilizable para Con imagen y Sin imagen, incluido su contador.
    */
   const renderSeccion = (titulo: string, items: Producto[], vacio?: string) => {
-    // Evita encabezados sin contenido cuando el llamador no pidió un estado vacío explícito.
+    // Si está vacía y no se pidió mostrar aviso, se omite encabezado y espacio.
     if (items.length === 0 && !vacio) return null;
     return (
       <View style={{ marginBottom: 20 }}>
@@ -2682,8 +2803,13 @@ function ProductosLista({
           <Text style={styles.seccionTitulo}>{titulo}</Text>
           <View style={styles.seccionLinea} />
         </View>
+        {/* El contador se deriva del arreglo que renderiza esta sección, no del catálogo completo. */}
         <Text style={styles.seccionContador}>{items.length} producto(s)</Text>
-        {/* El arreglo vacío muestra el texto recibido; de lo contrario se mapean sus tarjetas. */}
+        {/*
+         * El arreglo vacío muestra el texto recibido; de lo contrario se mapean sus tarjetas.
+         * En la sección con productos, las celdas se organizan en filas solo cuando
+         * hay varias columnas y cada ancho se calcula con el breakpoint seleccionado.
+         */}
         {items.length === 0 ? (
           <View style={styles.vacioCompacto}>
             <Text style={styles.textoVacio}>{vacio}</Text>
@@ -2691,8 +2817,10 @@ function ProductosLista({
         ) : (
           <View style={columnas > 1 ? styles.filaWrap : undefined}>
             {/*
-             * Cada celda usa el ID del producto como clave estable. En anchos mayores
-             * se asigna un porcentaje de columna; en móvil se deja que la tarjeta use el ancho completo.
+             * El ciclo `map` dibuja una celda por producto. `item.id` es la clave
+             * estable para que React actualice cada tarjeta; el ancho de cada celda
+             * se divide entre las columnas seleccionadas. En una columna se omite
+             * ese estilo y la tarjeta ocupa el ancho disponible.
              */}
             {items.map((item) => (
               <View key={item.id} style={columnas > 1 ? [styles.celda, { flexBasis: `${100 / columnas}%` }] : undefined}>
@@ -2706,6 +2834,11 @@ function ProductosLista({
   };
 
   return (
+    /*
+     * La cabecera superior/fija/inferior es opcional: Catálogo y Favoritos pueden
+     * insertar controles distintos sin duplicar la lista. `stickyHeaderIndices`
+     * fija solo el bloque de búsqueda o categorías cuando se proporcionó.
+     */
     <ScrollView
       style={styles.lista}
       contentContainerStyle={styles.listaContenido}
@@ -2715,7 +2848,11 @@ function ProductosLista({
       {cabecera?.superior}
       {cabecera?.fijo}
       {cabecera?.inferior}
-      {/* El mensaje global se reserva para cuando búsqueda y filtros no dejan ningún resultado. */}
+      {/*
+       * Condición global: si App no encontró resultados tras búsqueda/filtros,
+       * se muestra un solo mensaje; si sí hay, se dibujan ambas secciones, cada
+       * una con su propio texto vacío cuando no contiene elementos.
+       */}
       {datos.length === 0 ? (
         <View style={styles.panelVacio}>
           <Text style={styles.textoVacio}>{mensajeVacio || 'Sin resultados.'}</Text>
@@ -2835,7 +2972,12 @@ function CargandoLux() {
 }
 
 /* ===================== CARRITO ===================== */
-/** Lista las líneas de compra y delega eliminar o iniciar checkout a App. */
+/**
+ * Lista las líneas que App mantiene en su estado y muestra el total derivado.
+ * `onEliminar` recibe el ID de la línea elegida; `onComprar` abre el checkout.
+ * La pantalla presenta datos y delega los cambios para mantener una sola fuente
+ * de estado, en vez de guardar una segunda copia local del carrito.
+ */
 function PantallaCarrito({
   carrito, total, onEliminar, onComprar,
 }: {
@@ -2853,25 +2995,34 @@ function PantallaCarrito({
           <Text style={styles.textoVacioCarrito}>Aún no has añadido productos.</Text>
         ) : (
           <>
+            {/*
+             * El map recorre las líneas en el orden en que se añadieron.
+             * La clave usa `item.id` porque dos líneas pueden compartir `productoId`.
+             */}
             {carrito.map((item) => (
               <View key={item.id} style={styles.itemCarrito}>
+                {/* La imagen es opcional; su ausencia no impide mostrar nombre, opciones ni precio. */}
                 {item.imagenUri && <Image source={{ uri: item.imagenUri }} style={{ width: 60, height: 60, borderRadius: 2, marginRight: 12, borderWidth: 1, borderColor: '#22372E' }} />}
                 <View style={styles.infoItemCarrito}>
                   <Text style={styles.nombreItemCarrito}>{item.nombre}</Text>
+                  {/* La condición omite talla o mililitros cuando la línea no tiene esa opción. */}
                   <Text style={styles.origenItemCarrito}>
                     {item.categoria}{item.talla ? ` · ${item.talla}` : ''}{item.mililitros ? ` · ${item.mililitros}` : ''}
                   </Text>
                   <Text style={styles.precioItemCarrito}>{item.precio}</Text>
                 </View>
+                {/* Se pasa el ID de la línea, no el del catálogo, para quitar solo esta unidad. */}
                 <Pressable style={styles.botonEliminarItem} onPress={() => onEliminar(item.id)}>
                   <Text style={styles.textoEliminarItem}>✕</Text>
                 </Pressable>
               </View>
             ))}
+            {/* `total` llega calculado desde App y se formatea únicamente para mostrar moneda. */}
             <View style={styles.totalCarrito}>
               <Text style={styles.textoTotalCarrito}>Total</Text>
               <Text style={styles.valorTotalCarrito}>{formatearCOP(total)}</Text>
             </View>
+            {/* El padre controla la navegación al checkout; esta pantalla no crea el pedido. */}
             <Pressable style={styles.botonComprar} onPress={onComprar}>
               <Text style={styles.textoBotonComprar}>Ir al checkout</Text>
             </Pressable>
